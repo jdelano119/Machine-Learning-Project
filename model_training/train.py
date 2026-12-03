@@ -149,7 +149,7 @@ def make_loader(
         dataset,
         batch_size=batch_size,
         shuffle=shuffle,
-        num_workers=2,
+        num_workers=0,
         generator=generator,
     )
 
@@ -280,6 +280,7 @@ def main() -> None:
     parser.add_argument("--image-size", type=int, default=128)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--mode", choices=["augmentations", "domain"], default="augmentations")
+    parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
 
     parser.add_argument(
         "--experiments",
@@ -306,6 +307,17 @@ def main() -> None:
 
     output_dir = Path(args.output_dir) / args.model
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.device == "auto":
+        if torch.cuda.is_available():
+            device = torch.device("cuda")
+        elif torch.backends.mps.is_available():
+            device = torch.device("mps")
+        else:
+            device = torch.device("cpu")
+    else:
+        device = torch.device(args.device)
+            
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Training on device: {device}")
