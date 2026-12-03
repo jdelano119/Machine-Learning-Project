@@ -18,12 +18,19 @@ def compute_metrics(y_true: List[int], y_pred: List[int]) -> Dict[str, float]:
         average="weighted",
         zero_division=0,
     )
+    macro_f1 = precision_recall_fscore_support(
+        y_true,
+        y_pred,
+        average="macro",
+        zero_division=0,
+    )[2]
 
     return {
         "accuracy": accuracy_score(y_true, y_pred),
         "precision": precision,
         "recall": recall,
         "f1": f1,
+        "macro_f1": macro_f1,
     }
 
 
@@ -65,17 +72,18 @@ def save_results_json(results: Dict, output_path: Path) -> None:
 
 
 def plot_experiment_comparison(results: Dict[str, Dict[str, float]], output_path: Path) -> None:
-    metrics = ["accuracy", "precision", "recall", "f1"]
+    metrics = ["accuracy", "precision", "recall", "f1", "macro_f1"]
     experiments = list(results.keys())
 
     x = np.arange(len(experiments))
-    width = 0.2
+    width = min(0.16, 0.8 / len(metrics))
 
     fig, ax = plt.subplots(figsize=(12, 6))
 
     for index, metric_name in enumerate(metrics):
         values = [results[exp][metric_name] for exp in experiments]
-        ax.bar(x + (index - 1.5) * width, values, width=width, label=metric_name.capitalize())
+        offset = (index - (len(metrics) - 1) / 2) * width
+        ax.bar(x + offset, values, width=width, label=metric_name.replace("_", " ").title())
 
     ax.set_xticks(x)
     ax.set_xticklabels(experiments, rotation=15, ha="right")
