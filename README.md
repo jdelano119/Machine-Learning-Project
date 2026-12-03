@@ -101,25 +101,35 @@ python -m data_processing.visualize_pairs \
 
 ### 4. Train and evaluate the models
 
-The default training command runs the three configured experiments:
+The default command runs all eight augmentation configurations on original
+images: an unaugmented baseline, each augmentation individually, all pairs,
+and all three together. Augmentations are applied to training images only;
+validation and test images are left unmodified.
+Each augmentation uses probability 0.5. Gaussian blur uses a 3-pixel kernel
+and sigma 0.1–2.0; random erasing covers 2–20% of the image area.
 
 ```bash
 python -m model_training.train
 ```
 
-Training outputs are saved under `outputs/cnn/`, including model weights,
-metrics, confusion matrices, and a comparison plot. Useful options include:
+For the checkpoint, run only the baseline and the three individual
+augmentations:
 
 ```bash
 python -m model_training.train \
   --model mobilenetv2 \
   --epochs 8 \
   --batch-size 32 \
-  --experiments original_to_original original_to_silhouette
+  --augmentation-experiments no_augmentation gaussian_blur random_erasing horizontal_flip
 ```
 
-The script automatically uses a CUDA GPU when one is available; otherwise it
-uses the CPU.
+To run the silhouette domain comparisons instead, use `--mode domain`, with
+`--experiments original_to_original original_to_silhouette
+silhouette_to_silhouette` as needed. Training outputs are saved under
+`outputs/<model>/`, including model weights, metrics, confusion matrices, and a
+comparison plot. Results include accuracy, weighted F1, and macro F1. The
+script automatically uses a CUDA GPU when one is available; otherwise it uses
+the CPU.
 
 ### 5. Run the demonstration notebook
 
