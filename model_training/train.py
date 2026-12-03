@@ -1,7 +1,11 @@
 import argparse
 import json
+import random
 from pathlib import Path
 from typing import Dict, List, Tuple
+
+import numpy as np
+import pandas as pd
 
 import pandas as pd
 import torch
@@ -194,6 +198,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--image-size", type=int, default=128)
+    parser.add_argument("--seed", type=int, default=None)
     parser.add_argument(
         "--experiments",
         nargs="+",
@@ -220,6 +225,12 @@ def main() -> None:
     summary: Dict[str, Dict[str, float]] = {}
 
     for experiment_name in args.experiments:
+        if args.seed is not None:
+            random.seed(args.seed)
+            np.random.seed(args.seed)
+            torch.manual_seed(args.seed)
+            torch.cuda.manual_seed_all(args.seed)
+
         metrics = run_experiment(
             experiment_name=experiment_name,
             experiment_modes=EXPERIMENTS[experiment_name],

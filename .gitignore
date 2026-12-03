@@ -9,3 +9,5 @@ data/needs_review.csv
 data/summary.json
 data/class_mapping.json
 outputs/
+local/
+*.zip

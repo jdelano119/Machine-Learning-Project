@@ -41,7 +41,17 @@ class PokemonImageDataset(Dataset):
     def __getitem__(self, index: int):
         row = self.samples.iloc[index]
         image_path = self.data_root / row[self.image_column]
-        image = Image.open(image_path).convert("RGB")
+
+        # Founnd bug where image was beng loaded as all black.
+        # This happend because getting rid of the alpha channel
+        # just keeps whatever RGB vals were there prior (which
+        # was set to black in the "prepare_dataset.py").
+        # The fix is to just set all of the transparent
+        # pixles to white and then convert to RGB.
+
+        img = Image.open(image_path).convert("RGBA")
+        bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
+        image = Image.alpha_composite(bg, img).convert("RGB")
 
         if self.transform is not None:
             image = self.transform(image)
