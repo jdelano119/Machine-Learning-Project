@@ -1,0 +1,14 @@
+{
+  "horizontal_flip": {
+    "flip_p": 0.5
+  },
+  "gaussian_blur": {
+    "blur_kernel": 3,
+    "blur_sigma_max": 1.0,
+    "blur_p": 0.5
+  },
+  "random_erasing": {
+    "erasing_scale_max": 0.1,
+    "erasing_p": 1.0
+  }
+}

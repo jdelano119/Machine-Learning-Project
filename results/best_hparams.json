@@ -1,0 +1,41 @@
+{
+  "shared": {
+    "lr": 0.001,
+    "batch_size": 32,
+    "weight_decay": 0.0001,
+    "val_acc_mean": 0.852,
+    "note": "top 5 shared settings tied within 0.6 points; chose the settings in the middle of the grid"
+  },
+  "per_config": {
+    "gaussian_blur": {
+      "lr": 0.0003,
+      "batch_size": 16,
+      "weight_decay": 0.0001,
+      "val_acc_mean": 0.8588,
+      "val_acc_sd": 0.0259
+    },
+    "horizontal_flip": {
+      "lr": 0.001,
+      "batch_size": 16,
+      "weight_decay": 0.0,
+      "val_acc_mean": 0.8531,
+      "val_acc_sd": 0.0196
+    },
+    "no_augmentation": {
+      "lr": 0.001,
+      "batch_size": 32,
+      "weight_decay": 0.0,
+      "val_acc_mean": 0.8644,
+      "val_acc_sd": 0.0
+    },
+    "random_erasing": {
+      "lr": 0.003,
+      "batch_size": 16,
+      "weight_decay": 0.0,
+      "val_acc_mean": 0.887,
+      "val_acc_sd": 0.0259
+    }
+  },
+  "max_epochs": 40,
+  "selected_on": "mean best-epoch validation accuracy over seeds; ties by lower validation loss"
+}

@@ -11,3 +11,7 @@ data/class_mapping.json
 outputs/
 local/
 *.zip
+# Experiment runs: keep only the summary CSV/JSON files in results/
+results/*/
+results_smoke/
+*.pt
