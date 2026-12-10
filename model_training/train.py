@@ -6,8 +6,6 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-
-import pandas as pd
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
@@ -42,7 +40,22 @@ AUGMENTATION_EXPERIMENTS = {
 }
 
 
-def make_transforms(image_size: int, augmentations: Optional[List[str]] = None):
+# Strength settings for each augmentation. The defaults reproduce the original
+# hard-coded values. They can be changed from the command line (see main) and
+# are tuned in stage 1b of experiments/run_grid.py.
+DEFAULT_AUG_PARAMS = {
+    "blur_kernel": 3,        # Gaussian blur window size (odd). Bigger allows stronger blur.
+    "blur_sigma_max": 2.0,   # blur strength is drawn uniformly from [0.1, blur_sigma_max]
+    "blur_p": 0.5,           # chance that an image is blurred
+    "erasing_scale_max": 0.2,  # erased patch covers 2% to this fraction of the image
+    "erasing_p": 0.5,        # chance that a patch is erased
+    "flip_p": 0.5,           # chance that an image is mirrored left-right
+}
+
+
+def make_transforms(image_size: int, augmentations: Optional[List[str]] = None,
+                    aug_params: Optional[Dict[str, float]] = None):
+    params = dict(DEFAULT_AUG_PARAMS, **(aug_params or {}))
     pipeline = [
         transforms.Resize((image_size, image_size)),
         transforms.ToTensor(),
@@ -51,16 +64,19 @@ def make_transforms(image_size: int, augmentations: Optional[List[str]] = None):
 
     augmentation_transforms = {
         "gaussian_blur": transforms.RandomApply(
-            [transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 2.0))],
-            p=0.5,
+            [transforms.GaussianBlur(kernel_size=int(params["blur_kernel"]),
+                                     sigma=(0.1, params["blur_sigma_max"]))],
+            p=params["blur_p"],
         ),
+        # Runs after Normalize, so value=0 fills the patch with the average
+        # (ImageNet) colour, a medium grey, not black.
         "random_erasing": transforms.RandomErasing(
-            p=0.5,
-            scale=(0.02, 0.2),
+            p=params["erasing_p"],
+            scale=(0.02, params["erasing_scale_max"]),
             ratio=(0.3, 3.3),
             value=0,
         ),
-        "horizontal_flip": transforms.RandomHorizontalFlip(p=0.5),
+        "horizontal_flip": transforms.RandomHorizontalFlip(p=params["flip_p"]),
     }
 
     for augmentation in augmentations or []:
@@ -71,6 +87,7 @@ def make_transforms(image_size: int, augmentations: Optional[List[str]] = None):
 
 def seed_experiment(seed: int) -> None:
     random.seed(seed)
+    np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
@@ -170,6 +187,10 @@ def run_experiment(
     device: torch.device,
     augmentations: Optional[List[str]] = None,
     seed: int = 42,
+    weight_decay: float = 0.0,
+    extra_test_mode: Optional[str] = None,
+    save_artifacts: bool = True,
+    aug_params: Optional[Dict[str, float]] = None,
 ):
     seed_experiment(seed)
 
@@ -178,7 +199,7 @@ def run_experiment(
         data_root,
         "train",
         experiment_modes["train"],
-        make_transforms(image_size, augmentations),
+        make_transforms(image_size, augmentations, aug_params),
         batch_size,
         True,
         seed,
@@ -206,9 +227,11 @@ def run_experiment(
 
     model = build_model(model_type=model_type, num_classes=num_classes).to(device)
     criterion = nn.CrossEntropyLoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
 
     best_val_acc = -1.0
+    best_val_loss = float("inf")
+    best_epoch = 0
     best_state = None
     history = []
 
@@ -228,6 +251,8 @@ def run_experiment(
 
         if val_acc > best_val_acc:
             best_val_acc = val_acc
+            best_val_loss = val_loss
+            best_epoch = epoch
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
 
         print(
@@ -241,24 +266,65 @@ def run_experiment(
     _, test_acc, y_true, y_pred = evaluate(model, test_loader, criterion, device)
     metrics = compute_metrics(y_true, y_pred)
     metrics["test_accuracy_from_loop"] = test_acc
+    # Validation scores of the chosen epoch, used to pick hyperparameters.
+    # The test set is never used for any choice.
+    metrics["best_val_accuracy"] = best_val_acc
+    metrics["best_val_loss"] = best_val_loss
+    metrics["best_epoch"] = best_epoch
 
     experiment_dir = output_dir / experiment_name
     experiment_dir.mkdir(parents=True, exist_ok=True)
 
-    torch.save(model.state_dict(), experiment_dir / f"{model_type}_weights.pt")
-    save_confusion_matrix(
-        y_true=y_true,
-        y_pred=y_pred,
-        label_names=label_names,
-        output_path=experiment_dir / "confusion_matrix.png",
-        title=f"{model_type} - {experiment_name}",
-    )
+    # Optionally score the same trained model on a second test set
+    # (e.g. silhouettes for a colour-trained model) without retraining it.
+    if extra_test_mode is not None and extra_test_mode != experiment_modes["test"]:
+        extra_loader = make_loader(
+            manifest_path,
+            data_root,
+            "test",
+            extra_test_mode,
+            make_transforms(image_size),
+            batch_size,
+            False,
+            seed,
+        )
+        _, _, extra_true, extra_pred = evaluate(model, extra_loader, criterion, device)
+        for name, value in compute_metrics(extra_true, extra_pred).items():
+            metrics[f"{extra_test_mode}_test_{name}"] = value
+        if save_artifacts:
+            save_confusion_matrix(
+                y_true=extra_true,
+                y_pred=extra_pred,
+                label_names=label_names,
+                output_path=experiment_dir / f"confusion_matrix_{extra_test_mode}_test.png",
+                title=f"{model_type} - {experiment_name} ({extra_test_mode} test)",
+            )
+
+    if save_artifacts:
+        torch.save(model.state_dict(), experiment_dir / f"{model_type}_weights.pt")
+        save_confusion_matrix(
+            y_true=y_true,
+            y_pred=y_pred,
+            label_names=label_names,
+            output_path=experiment_dir / "confusion_matrix.png",
+            title=f"{model_type} - {experiment_name}",
+        )
 
     save_results_json(
         {
             "experiment": experiment_name,
             "model_type": model_type,
             "modes": experiment_modes,
+            "augmentations": augmentations or [],
+            "augmentation_params": dict(DEFAULT_AUG_PARAMS, **(aug_params or {})),
+            "hyperparameters": {
+                "learning_rate": learning_rate,
+                "batch_size": batch_size,
+                "weight_decay": weight_decay,
+                "epochs": epochs,
+                "image_size": image_size,
+                "seed": seed,
+            },
             "history": history,
             "metrics": metrics,
         },
@@ -281,6 +347,31 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--mode", choices=["augmentations", "domain"], default="augmentations")
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
+    parser.add_argument("--weight-decay", type=float, default=0.0)
+    parser.add_argument(
+        "--domain",
+        default="original_to_original",
+        choices=list(EXPERIMENTS.keys()),
+        help="Image types for --mode augmentations (which images to train and test on).",
+    )
+    parser.add_argument(
+        "--extra-test-images",
+        default=None,
+        choices=["original", "silhouette"],
+        help="Also score the trained model on this test-image type.",
+    )
+    # Augmentation strengths (defaults = DEFAULT_AUG_PARAMS).
+    parser.add_argument("--blur-kernel", type=int, default=DEFAULT_AUG_PARAMS["blur_kernel"])
+    parser.add_argument("--blur-sigma-max", type=float, default=DEFAULT_AUG_PARAMS["blur_sigma_max"])
+    parser.add_argument("--blur-p", type=float, default=DEFAULT_AUG_PARAMS["blur_p"])
+    parser.add_argument("--erasing-scale-max", type=float, default=DEFAULT_AUG_PARAMS["erasing_scale_max"])
+    parser.add_argument("--erasing-p", type=float, default=DEFAULT_AUG_PARAMS["erasing_p"])
+    parser.add_argument("--flip-p", type=float, default=DEFAULT_AUG_PARAMS["flip_p"])
+    parser.add_argument(
+        "--no-artifacts",
+        action="store_true",
+        help="Skip saving weights and confusion matrices (faster, less disk for sweeps).",
+    )
 
     parser.add_argument(
         "--experiments",
@@ -317,9 +408,7 @@ def main() -> None:
             device = torch.device("cpu")
     else:
         device = torch.device(args.device)
-            
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Training on device: {device}")
 
     summary: Dict[str, Dict[str, float]] = {}
@@ -328,7 +417,7 @@ def main() -> None:
         selected_experiments = [
             (
                 experiment_name,
-                {"train": "original", "val": "original", "test": "original"},
+                EXPERIMENTS[args.domain],
                 AUGMENTATION_EXPERIMENTS[experiment_name],
             )
             for experiment_name in args.augmentation_experiments
@@ -356,6 +445,10 @@ def main() -> None:
             device=device,
             augmentations=augmentations,
             seed=args.seed,
+            weight_decay=args.weight_decay,
+            extra_test_mode=args.extra_test_images,
+            save_artifacts=not args.no_artifacts,
+            aug_params={key: getattr(args, key) for key in DEFAULT_AUG_PARAMS},
         )
         summary[experiment_name] = metrics
 
